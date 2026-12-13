@@ -15,6 +15,11 @@ class MECHANICSHOMEWORK_API AHomeworkGuard : public ACharacter
     GENERATED_BODY()
 public:
     AHomeworkGuard();
+    virtual void BeginPlay() override;
+    virtual void Tick(float DeltaSeconds) override;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Ghost") float Health = 100.f;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> GhostMaterial;
+    float DissolveTime = 0.f;
     UPROPERTY(EditAnywhere, Category="Guard") TObjectPtr<UBehaviorTree> BehaviorTree;
     UPROPERTY(EditAnywhere, Category="Guard", meta=(ClampMin="0")) float PatrolRadius = 1800.f;
     UPROPERTY(EditAnywhere, Category="Guard", meta=(ClampMin="0")) float SightRadius = 1100.f;
@@ -63,5 +68,14 @@ class MECHANICSHOMEWORK_API UBTTask_GuardClearNoise : public UBTTaskNode
     GENERATED_BODY()
 public:
     UBTTask_GuardClearNoise();
+    virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
+};
+
+UCLASS()
+class MECHANICSHOMEWORK_API UBTTask_GuardRetreat : public UBTTaskNode
+{
+    GENERATED_BODY()
+public:
+    UBTTask_GuardRetreat();
     virtual EBTNodeResult::Type ExecuteTask(UBehaviorTreeComponent& OwnerComp, uint8* NodeMemory) override;
 };

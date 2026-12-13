@@ -1,5 +1,13 @@
 #include "HomeworkAISetupCommandlet.h"
 #include "HomeworkGuard.h"
+#include "HomeworkBrazier.h"
+#include "InputAction.h"
+#include "InputMappingContext.h"
+#include "NavModifierVolume.h"
+#include "NavAreas/NavArea_Null.h"
+#include "Engine/PostProcessVolume.h"
+#include "Engine/ExponentialHeightFog.h"
+#include "Components/ExponentialHeightFogComponent.h"
 #include "Animation/AnimInstance.h"
 #include "GameFramework/GameModeBase.h"
 #include "AssetRegistry/AssetRegistryModule.h"
@@ -117,7 +125,7 @@ UBlackboardData* Blackboard()
     if (auto* Existing = LoadObject<UBlackboardData>(nullptr, TEXT("/Game/Homework2/BB_Guard.BB_Guard"), nullptr, LOAD_NoWarn))
         return Existing;
     auto* BB = Asset<UBlackboardData>(TEXT("BB_Guard"));
-    for (FName Name : {FName(TEXT("HomeLocation")), FName(TEXT("PatrolLocation")), FName(TEXT("NoiseLocation"))})
+    for (FName Name : {FName(TEXT("HomeLocation")), FName(TEXT("PatrolLocation")), FName(TEXT("NoiseLocation")), FName(TEXT("RetreatLocation"))})
     {
         FBlackboardEntry E; E.EntryName = Name;
         E.KeyType = NewObject<UBlackboardKeyType_Vector>(BB); BB->Keys.Add(E);
@@ -127,6 +135,11 @@ UBlackboardData* Blackboard()
     Target.KeyType = ObjectKey; BB->Keys.Add(Target);
     FBlackboardEntry Noise; Noise.EntryName = TEXT("HasNoise");
     Noise.KeyType = NewObject<UBlackboardKeyType_Bool>(BB); BB->Keys.Add(Noise);
+    for (FName Name : {FName(TEXT("InTorchLight")), FName(TEXT("Retreat"))})
+    {
+        FBlackboardEntry Flag; Flag.EntryName = Name;
+        Flag.KeyType = NewObject<UBlackboardKeyType_Bool>(BB); BB->Keys.Add(Flag);
+    }
     return Save(BB) ? BB : nullptr;
 }
 UBehaviorTree* Behavior()
@@ -138,6 +151,14 @@ UBehaviorTree* Behavior()
     auto* Tree = Asset<UBehaviorTree>(TEXT("BT_Guard")); Tree->BlackboardAsset = BB;
     auto* Root = NewObject<UBTComposite_Selector>(Tree); Tree->RootNode = Root;
     Root->Services.Add(NewObject<UBTService_GuardAwareness>(Tree));
+    auto* Freeze = NewObject<UBTComposite_Sequence>(Tree); Freeze->NodeName = TEXT("Freeze in torchlight");
+    Child(Root, Freeze, Condition(Tree, TEXT("InTorchLight")));
+    Child(Freeze, Wait(Tree, .2f));
+    auto* Retreat = NewObject<UBTComposite_Sequence>(Tree); Retreat->NodeName = TEXT("Retreat from safe zone");
+    Child(Root, Retreat, Condition(Tree, TEXT("Retreat")));
+    Child(Retreat, Wait(Tree, .15f));
+    Child(Retreat, NewObject<UBTTask_GuardRetreat>(Tree));
+    Child(Retreat, Move(Tree, TEXT("RetreatLocation")));
     auto* Chase = NewObject<UBTComposite_Sequence>(Tree); Chase->NodeName = TEXT("Chase visible player");
     Child(Root, Chase, Condition(Tree, TEXT("TargetActor")));
     Child(Chase, Move(Tree, TEXT("TargetActor"))); Child(Chase, Wait(Tree, 0.2f));
@@ -170,7 +191,7 @@ UBehaviorTree* Behavior()
     for (int32 Branch = 0; Branch < Root->Children.Num(); ++Branch)
     {
         auto* Sequence = Root->Children[Branch].ChildComposite.Get();
-        const int32 X = (Branch - 1) * 1800;
+        const int32 X = (Branch - 2) * 1800;
         Place(Sequence, X, 500);
         for (int32 Index = 0; Index < Sequence->Children.Num(); ++Index)
             Place(Sequence->Children[Index].ChildTask, X + Index * 400 - 400, 850);
@@ -233,6 +254,12 @@ UHomeworkAISetupCommandlet::UHomeworkAISetupCommandlet()
 int32 UHomeworkAISetupCommandlet::Main(const FString& Params)
 {
     using namespace HomeworkAISetup;
+    auto* Context = LoadObject<UInputMappingContext>(nullptr, TEXT("/Game/Input/IMC_Default"));
+    auto* Torch = LoadObject<UInputAction>(nullptr, TEXT("/Game/Input/Actions/IA_Torch"));
+    if (!Context || !Torch) return 1;
+    Context->UnmapAllKeysFromAction(Torch);
+    Context->MapKey(Torch, EKeys::F);
+    if (!Save(Context)) return 1;
     auto* Tree = Behavior(); auto* Graph = Props();
     if (!Tree || !Graph) return 1;
     UWorld* World = GEditor->NewMap();
@@ -247,11 +274,33 @@ int32 UHomeworkAISetupCommandlet::Main(const FString& Params)
     Floor->GetStaticMeshComponent()->SetCollisionProfileName(TEXT("BlockAll"));
     auto* Sun = World->SpawnActor<ADirectionalLight>(FVector(0,0,1000), FRotator(-50,-30,0));
     Sun->GetLightComponent()->SetMobility(EComponentMobility::Movable);
-    Sun->GetLightComponent()->SetIntensity(8.f);
+    Sun->SetActorLabel(TEXT("Moon"));
+    Sun->GetLightComponent()->SetIntensity(1.35f);
+    Sun->GetLightComponent()->SetLightColor(FLinearColor(.29f,.49f,1.f));
     World->SpawnActor<ASkyAtmosphere>();
     auto* Sky = World->SpawnActor<ASkyLight>();
     Sky->GetLightComponent()->SetMobility(EComponentMobility::Movable);
     Sky->GetLightComponent()->SetRealTimeCapture(true);
+    Sky->GetLightComponent()->SetIntensity(.65f);
+    auto* Fog = World->SpawnActor<AExponentialHeightFog>();
+    Fog->GetComponent()->SetFogDensity(.035f);
+    Fog->GetComponent()->SetFogInscatteringColor(FLinearColor(.015f,.034f,.085f));
+    auto* Exposure = World->SpawnActor<APostProcessVolume>();
+    Exposure->bUnbound = true;
+    auto& Settings = Exposure->Settings;
+    Settings.bOverride_AutoExposureMinBrightness = Settings.bOverride_AutoExposureMaxBrightness = true;
+    Settings.AutoExposureMinBrightness = Settings.AutoExposureMaxBrightness = 0.f;
+    Settings.bOverride_AutoExposureBias = true;
+    Settings.AutoExposureBias = 0.f;
+    for (FVector Position : {FVector(-3100,-1140,0), FVector(0,3150,0), FVector(3150,-1450,0)})
+    {
+        World->SpawnActor<AHomeworkBrazier>(Position, FRotator::ZeroRotator);
+        const float Side = 2.f * (AHomeworkBrazier::SafeRadius + 65.f);
+        auto* Exclusion = Volume<ANavModifierVolume>(World, FVector(Side,Side,400));
+        Exclusion->SetActorLocation(Position);
+        Exclusion->SetAreaClass(UNavArea_Null::StaticClass());
+        Exclusion->SetActorLabel(TEXT("Safe zone"), true);
+    }
     World->SpawnActor<APlayerStart>(FVector(-3200,0,110), FRotator::ZeroRotator);
     auto* PCG = Volume<APCGVolume>(World, FVector(6000,6000,1000));
     PCG->SetActorLabel(TEXT("PCG Courtyard - change Seed to regenerate"));
@@ -295,6 +344,6 @@ int32 UHomeworkAISetupCommandlet::Main(const FString& Params)
     }
     const FString MapFile = FPackageName::LongPackageNameToFilename(TEXT("/Game/Homework2/Lvl_PCGPatrol"), TEXT(".umap"));
     if (!FEditorFileUtils::SaveLevel(World->PersistentLevel, MapFile)) return 3;
-    UE_LOG(LogTemp, Display, TEXT("HW2: saved Blackboard, Behavior Tree, PCG graph and level."));
+    UE_LOG(LogTemp, Display, TEXT("HW3: saved torch mapping, Blackboard, Behavior Tree and night courtyard."));
     return 0;
 }

@@ -1,4 +1,11 @@
 #include "HomeworkCharacter.h"
+#include "HomeworkBrazier.h"
+#include "Components/PointLightComponent.h"
+#include "Components/SkeletalMeshComponent.h"
+#include "Components/StaticMeshComponent.h"
+#include "Engine/StaticMesh.h"
+#include "Materials/MaterialInstanceDynamic.h"
+#include "UObject/ConstructorHelpers.h"
 
 #include "EnhancedInputComponent.h"
 #include "Engine/Engine.h"
@@ -11,11 +18,56 @@ DEFINE_LOG_CATEGORY_STATIC(LogMechanicsHomework, Log, All);
 AHomeworkCharacter::AHomeworkCharacter()
 {
     PrimaryActorTick.bCanEverTick = true;
+    static ConstructorHelpers::FObjectFinder<UInputAction> Action(TEXT("/Game/Input/Actions/IA_Torch"));
+    TorchAction = Action.Object;
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Cylinder(TEXT("/Engine/BasicShapes/Cylinder"));
+    static ConstructorHelpers::FObjectFinder<UStaticMesh> Flame(TEXT("/Engine/BasicShapes/Cone"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Fire(TEXT("/Game/Homework3/M_Ember"));
+    static ConstructorHelpers::FObjectFinder<UMaterialInterface> Grip(
+        TEXT("/Game/LevelPrototyping/Materials/MI_PrototypeGrid_TopDark"));
+    // Follow the hand, but keep the fire upright during the running animation.
+    TorchPivot = CreateDefaultSubobject<USceneComponent>(TEXT("TorchPivot"));
+    TorchPivot->SetupAttachment(GetMesh(), TEXT("hand_r"));
+    TorchPivot->SetAbsolute(false, true, true);
+    auto* Handle = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchHandle"));
+    Handle->SetupAttachment(TorchPivot);
+    Handle->SetRelativeLocation(FVector(0,0,15));
+    Handle->SetRelativeScale3D(FVector(.05,.05,.67));
+    Handle->SetStaticMesh(Cylinder.Object);
+    Handle->SetMaterial(0, Grip.Object);
+    Handle->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Handle->SetCastShadow(false);
+    auto* Cup = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchCup"));
+    Cup->SetupAttachment(TorchPivot);
+    Cup->SetRelativeLocation(FVector(0,0,49));
+    Cup->SetRelativeScale3D(FVector(.135,.135,.13));
+    Cup->SetStaticMesh(Cylinder.Object);
+    Cup->SetMaterial(0, Grip.Object);
+    Cup->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    Cup->SetCastShadow(false);
+    TorchTip = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchTip"));
+    TorchTip->SetupAttachment(TorchPivot);
+    TorchTip->SetRelativeLocation(FVector(0,0,64));
+    TorchTip->SetRelativeScale3D(FVector(.14,.14,.21));
+    TorchTip->SetStaticMesh(Flame.Object);
+    TorchTip->SetMaterial(0, Fire.Object);
+    TorchTip->SetCollisionEnabled(ECollisionEnabled::NoCollision);
+    TorchTip->SetCastShadow(false);
+    TorchLight = CreateDefaultSubobject<UPointLightComponent>(TEXT("TorchLight"));
+    TorchLight->SetupAttachment(TorchPivot);
+    TorchLight->SetRelativeLocation(FVector(0,0,66));
+    TorchLight->SetLightColor(FLinearColor(1.f,.48f,.16f));
+    TorchLight->SetIntensityUnits(ELightUnits::Lumens);
+    TorchLight->SetSourceRadius(9.f);
+    TorchLight->SetVisibility(false);
 }
 
 void AHomeworkCharacter::BeginPlay()
 {
     Super::BeginPlay();
+    Ember = TorchTip->CreateDynamicMaterialInstance(0);
+    OnInteraction.AddUniqueDynamic(this, &AHomeworkCharacter::RefillTorch);
+    UpdateTorch();
     StaminaModel.Configure(MaxStamina, StaminaDrainPerSecond, StaminaRecoveryPerSecond);
     Stamina = StaminaModel.GetValue();
     bIsSprinting = false;
@@ -42,12 +94,19 @@ void AHomeworkCharacter::SetupPlayerInputComponent(UInputComponent* PlayerInputC
     {
         Input->BindAction(InteractionAction, ETriggerEvent::Started, this, &AHomeworkCharacter::Interact);
     }
-    // The original Blueprint still installs IMC_Default and handles movement/look/jump.
+    if (TorchAction) Input->BindAction(TorchAction, ETriggerEvent::Started, this, &AHomeworkCharacter::ToggleTorch);
 }
 
 void AHomeworkCharacter::Tick(float DeltaSeconds)
 {
     Super::Tick(DeltaSeconds);
+    TorchPivot->SetWorldRotation(FRotator(-12.f, GetActorRotation().Yaw, 20.f));
+    if (bTorchLit)
+    {
+        Fuel = FMath::Max(0.f, Fuel - DeltaSeconds);
+        if (Fuel <= 0.f) bTorchLit = false;
+        UpdateTorch();
+    }
     StaminaModel.Advance(DeltaSeconds);
     SynchronizeSprintState();
     DrawStamina();
@@ -98,6 +157,39 @@ void AHomeworkCharacter::Interact()
     OnInteraction.Broadcast();
 }
 
+void AHomeworkCharacter::ToggleTorch()
+{
+    bTorchLit = !bTorchLit && Fuel > 0.f;
+    UpdateTorch();
+}
+
+void AHomeworkCharacter::RefillTorch()
+{
+    if (!AHomeworkBrazier::FindNearby(*this, AHomeworkBrazier::RefillRadius)) return;
+    Fuel = Capacity;
+    UpdateTorch();
+}
+
+void AHomeworkCharacter::UpdateTorch()
+{
+    const float Fraction = Fuel / Capacity;
+    TorchLight->SetVisibility(bTorchLit);
+    TorchTip->SetVisibility(bTorchLit);
+    TorchLight->SetAttenuationRadius(320.f + 380.f * Fraction);
+    TorchLight->SetIntensity(bTorchLit ? 240.f + 1050.f * Fraction : 0.f);
+    if (Ember) Ember->SetScalarParameterValue(TEXT("Glow"), bTorchLit ? 3.f + 10.f * Fraction : 0.f);
+}
+
+bool AHomeworkCharacter::Illuminates(const AActor& Target) const
+{
+    const FVector Origin = TorchLight->GetComponentLocation();
+    if (!bTorchLit || FVector::DistSquared(Origin, Target.GetActorLocation()) >
+        FMath::Square(TorchLight->AttenuationRadius)) return false;
+    FCollisionQueryParams Query(SCENE_QUERY_STAT(TorchVisibility), false, this);
+    Query.AddIgnoredActor(&Target);
+    return !GetWorld()->LineTraceTestByChannel(Origin, Target.GetActorLocation(), ECC_Visibility, Query);
+}
+
 void AHomeworkCharacter::DrawStamina() const
 {
     if (bShowStamina && IsLocallyControlled() && GEngine)
@@ -106,7 +198,9 @@ void AHomeworkCharacter::DrawStamina() const
         GEngine->AddOnScreenDebugMessage(
             static_cast<uint64>(GetUniqueID()), 0.25f,
             bIsSprinting ? FColor::Yellow : FColor::Green,
-            FString::Printf(TEXT("Stamina: %.0f / %.0f"), Stamina, StaminaModel.GetMaximum()));
+            FString::Printf(TEXT("Stamina: %.0f / %.0f    [F] Torch: %s  %.1fs%s"), Stamina, StaminaModel.GetMaximum(),
+                bTorchLit ? TEXT("ON") : TEXT("OFF"), Fuel,
+                AHomeworkBrazier::FindNearby(*this, AHomeworkBrazier::RefillRadius) ? TEXT("    [E] Refill") : TEXT("")));
     }
 }
 
@@ -119,6 +213,7 @@ void AHomeworkCharacter::UnPossessed()
 void AHomeworkCharacter::EndPlay(const EEndPlayReason::Type EndPlayReason)
 {
     StopSprint();
+    OnInteraction.RemoveDynamic(this, &AHomeworkCharacter::RefillTorch);
     if (GEngine)
     {
         GEngine->RemoveOnScreenDebugMessage(static_cast<uint64>(GetUniqueID()));

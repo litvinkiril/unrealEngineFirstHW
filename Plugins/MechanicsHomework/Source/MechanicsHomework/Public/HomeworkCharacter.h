@@ -6,6 +6,8 @@
 #include "HomeworkCharacter.generated.h"
 
 class UInputAction;
+class UPointLightComponent;
+class UMaterialInstanceDynamic;
 
 DECLARE_DYNAMIC_MULTICAST_DELEGATE(FHomeworkInteractionSignature);
 
@@ -25,6 +27,17 @@ public:
 
     UPROPERTY(BlueprintAssignable, Category = "Homework|Interaction")
     FHomeworkInteractionSignature OnInteraction;
+
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Torch")
+    TObjectPtr<UPointLightComponent> TorchLight;
+    UPROPERTY(VisibleAnywhere, BlueprintReadOnly, Category="Torch")
+    TObjectPtr<UStaticMeshComponent> TorchTip;
+    UPROPERTY(BlueprintReadOnly, Category="Torch")
+    float Fuel = 60.f;
+    UPROPERTY(BlueprintReadOnly, Category="Torch")
+    bool bTorchLit = false;
+
+    bool Illuminates(const AActor& Target) const;
 
     UPROPERTY(BlueprintReadOnly, Category = "Homework|Sprint")
     bool bIsSprinting = false;
@@ -58,6 +71,13 @@ protected:
     virtual void EndPlay(const EEndPlayReason::Type EndPlayReason) override;
 
 private:
+    static constexpr float Capacity = 60.f;
+    UPROPERTY() TObjectPtr<USceneComponent> TorchPivot;
+    UPROPERTY() TObjectPtr<UInputAction> TorchAction;
+    UPROPERTY(Transient) TObjectPtr<UMaterialInstanceDynamic> Ember;
+    UFUNCTION() void RefillTorch();
+    void ToggleTorch();
+    void UpdateTorch();
     void StartSprint();
     void StopSprint();
     void Interact();
