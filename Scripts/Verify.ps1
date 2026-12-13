@@ -19,7 +19,7 @@ else { $arguments += '-NullRHI' }
 if ($LASTEXITCODE -ne 0) { throw "Unreal exited with code $LASTEXITCODE." }
 # Unreal's process can exit 0 even when an automation assertion fails: inspect the report.
 $result = Get-Content -LiteralPath (Join-Path $report 'index.json') -Raw | ConvertFrom-Json
-foreach ($name in @('Homework.Gameplay.EndToEnd', 'Homework.AI.PatrolChaseNoise')) {
+foreach ($name in @('Homework.Gameplay.EndToEnd', 'Homework.AI.PatrolChaseNoise', 'Homework.Night.TorchAndShelter')) {
     $test = @($result.tests | Where-Object { $_.fullTestPath -eq $name })
     if ($test.Count -ne 1 -or $test[0].state -ne 'Success') {
         throw "$name failed or was missing. See $report/index.json"

@@ -41,11 +41,11 @@ if not path.is_file():
     raise SystemExit("FAILED: automation report was not created")
 data = json.loads(path.read_text(encoding="utf-8-sig"))
 tests = data.get("tests", [])
-expected = {"Homework.Gameplay.EndToEnd", "Homework.AI.PatrolChaseNoise"}
+expected = {"Homework.Gameplay.EndToEnd", "Homework.AI.PatrolChaseNoise", "Homework.Night.TorchAndShelter"}
 seen = {t.get("fullTestPath"): t.get("state") for t in tests}
 for name in sorted(expected):
     print(name, seen.get(name, "MISSING"))
 if any(seen.get(name) != "Success" for name in expected):
     raise SystemExit("FAILED: inspect the automation report")
-print("SUCCESS: both gameplay tests passed.")
+print("SUCCESS: all gameplay tests passed.")
 PY
