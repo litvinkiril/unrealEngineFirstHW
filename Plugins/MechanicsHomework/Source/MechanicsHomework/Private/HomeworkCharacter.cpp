@@ -27,7 +27,7 @@ AHomeworkCharacter::AHomeworkCharacter()
         TEXT("/Game/LevelPrototyping/Materials/MI_PrototypeGrid_TopDark"));
     // Follow the hand, but keep the fire upright during the running animation.
     TorchPivot = CreateDefaultSubobject<USceneComponent>(TEXT("TorchPivot"));
-    TorchPivot->SetupAttachment(GetMesh(), TEXT("hand_r"));
+    TorchPivot->SetupAttachment(RootComponent);
     TorchPivot->SetAbsolute(false, true, true);
     auto* Handle = CreateDefaultSubobject<UStaticMeshComponent>(TEXT("TorchHandle"));
     Handle->SetupAttachment(TorchPivot);
@@ -65,6 +65,15 @@ AHomeworkCharacter::AHomeworkCharacter()
 void AHomeworkCharacter::BeginPlay()
 {
     Super::BeginPlay();
+    // The Blueprint assigns the skeletal mesh after native component construction.
+    if (GetMesh()->DoesSocketExist(TEXT("hand_r")))
+    {
+        TorchPivot->AttachToComponent(GetMesh(), FAttachmentTransformRules::SnapToTargetNotIncludingScale, TEXT("hand_r"));
+    }
+    else
+    {
+        TorchPivot->SetRelativeLocation(FVector(15, 34, 0));
+    }
     Ember = TorchTip->CreateDynamicMaterialInstance(0);
     OnInteraction.AddUniqueDynamic(this, &AHomeworkCharacter::RefillTorch);
     UpdateTorch();
